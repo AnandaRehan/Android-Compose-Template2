@@ -89,6 +89,16 @@ android {
         unitTests {
             // Robolectric needs the merged manifest and resources.
             isIncludeAndroidResources = true
+            all {
+                // Robolectric downloads its android-all jars itself at test runtime,
+                // outside Gradle's repositories. Maven Central rate-limits bursty CI
+                // downloads with HTTP 429, so use Google's mirror of Maven Central.
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2",
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "mavenCentralMirror")
+            }
         }
     }
 }

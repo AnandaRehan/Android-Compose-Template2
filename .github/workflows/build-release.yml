@@ -21,6 +21,16 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # Robolectric downloads its android-all jars outside Gradle, so Gradle's
+      # dependency cache does not cover them.
+      - name: Cache Robolectric Runtime Jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-runtime-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-runtime-${{ runner.os }}-
+
       # Maven Central / Plugin Portal can briefly return "plugin not found" for an
       # already-published version. Configure the build with retries so a transient
       # repository failure does not fail the whole job.

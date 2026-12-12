@@ -23,6 +23,21 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      # Maven Central / Plugin Portal can briefly return "plugin not found" for an
+      # already-published version. Configure the build with retries so a transient
+      # repository failure does not fail the whole job.
+      - name: Resolve Gradle Plugins
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle configuration attempt $attempt/3"
+            if ./gradlew help --no-daemon --stacktrace; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Gradle configuration failed after 3 attempts."
+          exit 1
+
       - name: Run Unit Tests & Verify Screenshots
         run: |
           # Bootstrap: the first run records the golden images and uploads them as

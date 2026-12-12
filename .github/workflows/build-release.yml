@@ -21,69 +21,45 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Checking Environment
+      - name: Prepare Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "Keystore release.jks decoded successfully."
-          else
-            echo "No KEYSTORE_BASE64 secret provided."
-          fi
-          if [ -f "$RUNNER_TEMP/release.jks" ]; then
-            echo "release.jks file exists."
-            if [ -n "$RELEASE_STORE_PASSWORD" ]; then
-              echo "STORE_PASSWORD secret is configured."
-            else
-              echo "WARNING: STORE_PASSWORD secret is empty. Release build will fallback to debug signing."
+          missing=0
+          for name in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name secret is not configured."
+              missing=1
             fi
-            if [ -n "$RELEASE_KEY_ALIAS" ]; then
-              echo "KEY_ALIAS secret is configured."
-            else
-              echo "WARNING: KEY_ALIAS secret is empty. Defaulting alias to 'upload'."
-            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Release builds require the complete signing configuration."
+            exit 1
+          fi
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "Keystore decoded to $RUNNER_TEMP/release.jks."
+
+      - name: Run Unit Tests & Verify Screenshots
+        run: |
+          # Bootstrap: the first run records the golden images and uploads them as
+          # artifacts. Commit them, then later runs verify like normal.
+          if ls app/src/test/screenshots/*.png >/dev/null 2>&1; then
+            ./gradlew verifyRoborazziDebug --no-daemon --stacktrace
           else
-            echo "release.jks not found"
+            echo "::warning::No golden screenshots found; recording them once."
+            ./gradlew recordRoborazziDebug --no-daemon --stacktrace
           fi
-
-      - name: Generate Gradle Wrapper if missing
-        run: |
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 9.4.1
-          fi
-          true
-
-      - name: Beri Izin Akses Gradle
-        run: chmod +x gradlew
-
-      - name: Run Unit Tests & Capture Screenshots
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          if [ -f "$RUNNER_TEMP/release.jks" ]; then
-            export RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
-          fi
-          ./gradlew recordRoborazziDebug testDebugUnitTest --no-daemon --stacktrace || true
 
       - name: Build Release APK
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          TIKWM_API_KEY: ${{ secrets.TIKWM_API_KEY }}
-          NAZE_API_KEY: ${{ secrets.NAZE_API_KEY }}
         run: |
-          if [ -f "$RUNNER_TEMP/release.jks" ]; then
-            export RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
-          fi
+          export RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
           ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
       - name: Verify APK signature

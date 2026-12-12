@@ -4,7 +4,8 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
-// Release signing is read from environment variables (CI) or ~/.gradle/gradle.properties:
+// Release signing is read from environment variables (CI) or user-level Gradle
+// properties in ~/.gradle/gradle.properties (never commit signing secrets):
 //   RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
 // Set all four or none. With none, the release APK is signed with the debug key, so it is
 // always signed and installable, but Google Play will not accept it.
@@ -15,17 +16,20 @@ val signingKeys = listOf(
     "RELEASE_KEY_PASSWORD",
 )
 val releaseSigning: Map<String, String> = signingKeys.mapNotNull { name ->
-    (providers.environmentVariable(name).orNull ?: providers.gradleProperty(name).orNull ?: System.getenv(name) ?: null)
+    (providers.environmentVariable(name).orNull ?: providers.gradleProperty(name).orNull)
         ?.takeIf { it.isNotBlank() }
         ?.let { name to it }
 }.toMap()
+val releaseSigningComplete = releaseSigning.size == signingKeys.size
+val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 
-check(releaseSigning.isEmpty() || releaseSigning.size == signingKeys.size) {
-    "Incomplete release signing config. Missing: ${signingKeys - releaseSigning.keys}"
+if (releaseSigning.isNotEmpty() && !releaseSigningComplete) {
+    val message = "Incomplete release signing config. Missing: ${signingKeys - releaseSigning.keys}"
+    // Only release builds must fail; a partially configured machine should still be
+    // able to run debug builds and tests.
+    if (isReleaseBuild) error(message) else logger.warn("$message (ignored for this non-release build)")
 }
-if (releaseSigning.isEmpty() &&
-    gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
-) {
+if (releaseSigning.isEmpty() && isReleaseBuild) {
     logger.warn("No RELEASE_* signing config found: signing release with the debug key (not Play-publishable).")
 }
 
@@ -50,7 +54,7 @@ android {
             storeFile = localDebugKs
           }
         }
-        if (releaseSigning.isNotEmpty()) {
+        if (releaseSigningComplete) {
             create("release") {
                 storeFile = file(releaseSigning.getValue("RELEASE_STORE_FILE"))
                 storePassword = releaseSigning.getValue("RELEASE_STORE_PASSWORD")

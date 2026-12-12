@@ -23,7 +23,9 @@ class MainScreenScreenshotTest {
     @Test
     fun mainScreen() {
         composeRule.setContent {
-            TemplateTheme {
+            // Disable dynamic color so the screenshot is deterministic across devices
+            // and Robolectric versions.
+            TemplateTheme(dynamicColor = false) {
                 MainScreen()
             }
         }

@@ -1,36 +1,79 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.roborazzi)
 }
 
-// Release signing is read from environment variables (CI) or user-level Gradle
-// properties in ~/.gradle/gradle.properties (never commit signing secrets):
+// Release signing can come from environment variables (CI), Gradle properties
+// (~/.gradle/gradle.properties), or the git-ignored local.properties file:
 //   RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
-// Set all four or none. With none, the release APK is signed with the debug key, so it is
-// always signed and installable, but Google Play will not accept it.
+// Set all four or none.
+val localProperties = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) {
+        localFile.inputStream().use(::load)
+    }
+}
+
+fun readSecret(key: String): String? = sequenceOf(
+    providers.environmentVariable(key).orNull,
+    providers.gradleProperty(key).orNull,
+    localProperties.getProperty(key),
+).firstOrNull { !it.isNullOrBlank() }
+    ?.trim()
+    ?.removeSurrounding("\"")
+    ?.removeSurrounding("'")
+    ?.takeIf { it.isNotBlank() }
+
 val signingKeys = listOf(
     "RELEASE_STORE_FILE",
     "RELEASE_STORE_PASSWORD",
     "RELEASE_KEY_ALIAS",
     "RELEASE_KEY_PASSWORD",
 )
-val releaseSigning: Map<String, String> = signingKeys.mapNotNull { name ->
-    (providers.environmentVariable(name).orNull ?: providers.gradleProperty(name).orNull)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { name to it }
+
+val releaseSigning: Map<String, String> = signingKeys.mapNotNull { key ->
+    readSecret(key)?.let { key to it }
 }.toMap()
 val releaseSigningComplete = releaseSigning.size == signingKeys.size
-val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 
-if (releaseSigning.isNotEmpty() && !releaseSigningComplete) {
-    val message = "Incomplete release signing config. Missing: ${signingKeys - releaseSigning.keys}"
-    // Only release builds must fail; a partially configured machine should still be
-    // able to run debug builds and tests.
-    if (isReleaseBuild) error(message) else logger.warn("$message (ignored for this non-release build)")
-}
-if (releaseSigning.isEmpty() && isReleaseBuild) {
-    logger.warn("No RELEASE_* signing config found: signing release with the debug key (not Play-publishable).")
+// Only tasks that actually package a release need signing. Unit tests, lint and
+// compilation for the release variant must keep working without a keystore.
+val releasePackagingTasks = setOf(
+    "assembleRelease",
+    "bundleRelease",
+    "installRelease",
+    "packageRelease",
+    "packageReleaseBundle",
+    "publishReleaseBundle",
+    "signReleaseBundle",
+)
+val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+val requiresReleaseSigning = requestedTasks.any { it in releasePackagingTasks }
+
+// Android Studio's "Generate Signed Bundle / APK" wizard injects its own signing
+// configuration, so do not block it when RELEASE_* is not configured.
+val hasInjectedSigning = providers.gradleProperty("android.injected.signing.store.file").isPresent
+
+if (!hasInjectedSigning) {
+    val missingKeys = signingKeys - releaseSigning.keys
+    if (releaseSigning.isNotEmpty() && missingKeys.isNotEmpty()) {
+        val message = "Incomplete release signing config. Missing: $missingKeys"
+        if (requiresReleaseSigning) {
+            error("$message. Configure all four RELEASE_* values (see local.properties.example).")
+        } else {
+            logger.warn("$message (ignored for this build)")
+        }
+    }
+    if (requiresReleaseSigning && releaseSigning.isEmpty()) {
+        error(
+            "Release signing is not configured. Set ${signingKeys.joinToString()} as environment " +
+                "variables, Gradle properties, or entries in local.properties. " +
+                "See local.properties.example.",
+        )
+    }
 }
 
 android {
@@ -45,18 +88,14 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        getByName("debug") {
-          val localDebugKs = file("${rootDir}/debug.keystore")
-          if (localDebugKs.exists()) {
-            storeFile = localDebugKs
-          }
-        }
         if (releaseSigningComplete) {
             create("release") {
-                storeFile = file(releaseSigning.getValue("RELEASE_STORE_FILE"))
+                // Also resolve relative paths against the repository root.
+                storeFile = rootProject.file(releaseSigning.getValue("RELEASE_STORE_FILE"))
                 storePassword = releaseSigning.getValue("RELEASE_STORE_PASSWORD")
                 keyAlias = releaseSigning.getValue("RELEASE_KEY_ALIAS")
                 keyPassword = releaseSigning.getValue("RELEASE_KEY_PASSWORD")
@@ -65,18 +104,19 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
         release {
-            // Real key when configured, otherwise the debug key: never an unsigned APK.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
+                "proguard-rules.pro"
             )
-        }
-        debug {
-          signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -105,7 +145,7 @@ android {
 
 roborazzi {
     // Screenshots are written here instead of build/outputs/roborazzi.
-    // Recording on plain `testDebugUnitTest` is switched on in gradle.properties.
+    // CI verifies them with `verifyRoborazziDebug`; update them with `recordRoborazziDebug`.
     outputDir.set(file("src/test/screenshots"))
 }
 
@@ -142,4 +182,10 @@ dependencies {
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.roborazzi.junit.rule)
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.runner)
 }

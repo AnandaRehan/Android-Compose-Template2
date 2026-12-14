@@ -2,7 +2,7 @@ package com.example.template
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -15,8 +15,9 @@ import org.junit.runner.RunWith
 class ExampleInstrumentedTest {
   @Test
   fun useAppContext() {
-    // Context of the app under test.
     val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-    assertEquals("com.example.template", appContext.packageName)
+    // BuildConfig.APPLICATION_ID includes the debug '.debug' suffix, so this
+    // assertion keeps working for both build types.
+    assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
   }
 }

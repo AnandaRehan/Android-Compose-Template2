@@ -3,6 +3,9 @@ name: Build Signed Release APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-release:
     name: Build Signed Release APK
@@ -130,7 +133,7 @@ jobs:
           retention-days: 7
 
       - name: Upload mapping
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mapping-${{ github.sha }}
           path: app/build/outputs/mapping/release/mapping.txt

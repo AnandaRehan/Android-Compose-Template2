@@ -86,7 +86,38 @@ Untuk CI release, siapkan repository secrets:
 `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
 `RELEASE_KEY_PASSWORD`. Isi keystore dengan `base64 -w0 release.jks`.
 
-## Ganti identitas template
+## Membuat proyek baru dari template
+
+Jalankan script pada **salinan** repo template, bukan repo template aslinya:
+
+```bash
+./scripts/init-project.sh "Nama App" com.perusahaan.namaapp
+```
+
+Opsi:
+
+```bash
+./scripts/init-project.sh \
+  --project-name NamaApp \
+  --theme-name NamaApp \
+  --yes \
+  "Nama App" com.perusahaan.namaapp
+```
+
+Script akan:
+
+- rename package di `main`, `test`, dan `androidTest`;
+- update `namespace` + `applicationId`;
+- update label release/debug;
+- rename `Theme.Template` dan `TemplateTheme`;
+- update `rootProject.name`, README, dan expected string di test;
+- menghapus golden screenshot lama (karena path package dan isi UI berubah).
+
+Yang tetap harus dilakukan manual: **icon**, **keystore baru + secrets CI**, dan
+**rekam ulang screenshot** (`./gradlew recordRoborazziDebug`) di x86_64/CI.
+Gunakan `--keep-screenshots` jika ingin mempertahankan golden lama.
+
+## Ganti identitas template secara manual
 
 Saat memakai template ini untuk proyek nyata:
 

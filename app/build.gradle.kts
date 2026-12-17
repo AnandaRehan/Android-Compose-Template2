@@ -41,17 +41,13 @@ val releaseSigningComplete = releaseSigning.size == signingKeys.size
 
 // Only tasks that actually package a release need signing. Unit tests, lint and
 // compilation for the release variant must keep working without a keystore.
-val releasePackagingTasks = setOf(
-    "assembleRelease",
-    "bundleRelease",
-    "installRelease",
-    "packageRelease",
-    "packageReleaseBundle",
-    "publishReleaseBundle",
-    "signReleaseBundle",
-)
+// Match by prefix + "Release" so flavored tasks (e.g. assembleProdRelease) work too.
+val releasePackagingPrefixes =
+    Regex("^(assemble|bundle|package|install|publish|sign)", RegexOption.IGNORE_CASE)
 val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
-val requiresReleaseSigning = requestedTasks.any { it in releasePackagingTasks }
+val requiresReleaseSigning = requestedTasks.any { task ->
+    task.contains("Release", ignoreCase = true) && releasePackagingPrefixes.containsMatchIn(task)
+}
 
 // Android Studio's "Generate Signed Bundle / APK" wizard injects its own signing
 // configuration, so do not block it when RELEASE_* is not configured.
@@ -105,8 +101,11 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            if (!providers.gradleProperty("noDebugSuffix").isPresent) {
+                applicationIdSuffix = ".debug"
+                versionNameSuffix = "-debug"
+                // Launcher label override lives in app/src/debug/res/values/strings.xml.
+            }
         }
 
         release {
